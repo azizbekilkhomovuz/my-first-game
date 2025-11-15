@@ -1,0 +1,418 @@
+<!doctype html>
+<html lang="uz">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<title>Snake — Mobile-ready</title>
+<style>
+  :root{
+    --bg:#071124; --panel:#0b1730; --accent:#06b6d4; --muted:#94a3b8;
+    --danger:#ef4444; --glass: rgba(255,255,255,0.03);
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0;background:var(--bg);color:#e6eef8;font-family:Inter, Arial, sans-serif;-webkit-tap-highlight-color: transparent;}
+  .app{min-height:100%;display:flex;flex-direction:column;gap:12px;padding:12px}
+  header{display:flex;align-items:center;gap:12px}
+  h1{font-size:18px;margin:0}
+  .meta{margin-left:auto;color:var(--muted);font-size:13px}
+  .card{background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01));padding:12px;border-radius:12px;box-shadow:0 6px 24px rgba(2,6,23,0.6)}
+  .game-area{display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap}
+  /* board container keeps square and responsive */
+  .board-wrap{flex:1;min-width:260px;max-width:640px;display:flex;flex-direction:column;align-items:center;gap:8px}
+  canvas{background:linear-gradient(180deg,#071026,#071a2b);border-radius:12px;display:block;width:100%;height:auto;touch-action:none}
+  .controls-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:center}
+  .btn{background:transparent;border:1px solid rgba(255,255,255,0.06);color:inherit;padding:8px 12px;border-radius:10px;cursor:pointer;font-weight:600}
+  .btn.primary{background:var(--accent);color:#052024;border:0}
+  .info{display:flex;gap:14px;align-items:center;color:var(--muted);font-size:14px}
+  .score{font-weight:700;color:#fff}
+  /* mobile touch D-pad */
+  .dpad{display:none;gap:8px;flex-direction:column;align-items:center;margin-top:6px}
+  .dpad-row{display:flex;gap:8px}
+  .dpad button{width:64px;height:64px;border-radius:12px;border:0;background:var(--glass);font-size:20px}
+  /* compact side panel */
+  .side{min-width:160px;max-width:240px}
+  .rules{color:var(--muted);font-size:14px;line-height:1.5}
+  /* responsive adjustments */
+  @media (max-width:900px){
+    .game-area{flex-direction:column;align-items:center}
+    .side{width:100%}
+  }
+  @media (max-width:700px){
+    header{gap:8px}
+    .meta{display:none}
+    .dpad{display:flex}
+    .board-wrap{width:100%}
+    .dpad button{width:60px;height:60px}
+    .btn{padding:10px 14px}
+  }
+  /* prevent selection on mobile */
+  button, canvas {user-select:none; -webkit-user-select:none; -webkit-touch-callout:none;}
+  /* small note */
+  .note{color:var(--muted);font-size:13px;text-align:center;margin-top:6px}
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>Snake (Mobile-ready)</h1>
+    <div class="meta">WASD / ↑↓←→ yoki touch</div>
+  </header>
+
+  <div class="card game-area" role="main">
+    <div class="board-wrap">
+      <!-- Canvas is sized by JavaScript to keep a clean square & high-dpi scaling -->
+      <canvas id="board" aria-label="O'yin maydoni"></canvas>
+
+      <div class="controls-row" style="width:100%;justify-content:center">
+        <button id="startBtn" class="btn primary">Boshlash</button>
+        <button id="pauseBtn" class="btn">Pauza</button>
+        <button id="resetBtn" class="btn">Qayta</button>
+      </div>
+
+      <div class="controls-row" style="width:100%;justify-content:center">
+        <div class="info">Ball: <span id="score" class="score">0</span></div>
+        <div class="info">Yuqori: <span id="high" class="score">0</span></div>
+        <div style="width:8px"></div>
+        <label style="color:var(--muted);font-size:13px">Tezlik:
+          <input id="speed" type="range" min="4" max="18" value="10" style="vertical-align:middle;margin-left:8px">
+        </label>
+      </div>
+
+      <!-- mobile D-pad -->
+      <div class="dpad" id="dpad">
+        <div class="dpad-row"><button id="upBtn">↑</button></div>
+        <div class="dpad-row">
+          <button id="leftBtn">←</button>
+          <button id="downBtn">↓</button>
+          <button id="rightBtn">→</button>
+        </div>
+      </div>
+
+      <div class="note">Ekranda surib boshqarish ham mumkin (drag). Space = pauza (klaviaturada)</div>
+    </div>
+
+    <aside class="side card" style="padding:12px">
+      <h3 style="margin:0 0 8px 0">Qoidalar</h3>
+      <div class="rules">
+        <ul style="margin:0 0 0 18px;padding:0">
+          <li>Ovqatni yuting — yila o'sadi.</li>
+          <li>Devorga yoki o'zingizga tegmang.</li>
+          <li>Tezlikni sozlang. Highscore saqlanadi.</li>
+        </ul>
+      </div>
+      <div style="height:12px"></div>
+      <div style="color:var(--muted);font-size:13px">Versiya 1.1 — mobil optimallashtirilgan</div>
+    </aside>
+  </div>
+</div>
+
+<script>
+/*
+  Mobile-friendly Snake
+  - Responsive canvas (keeps square)
+  - High-DPI scaling for Retina
+  - Touch drag & D-pad & keyboard controls
+  - Pausing on visibility change
+  - Highscore in localStorage
+*/
+
+const canvas = document.getElementById('board');
+const ctx = canvas.getContext('2d', {alpha:false});
+const startBtn = document.getElementById('startBtn');
+const pauseBtn = document.getElementById('pauseBtn');
+const resetBtn = document.getElementById('resetBtn');
+const scoreEl = document.getElementById('score');
+const highEl = document.getElementById('high');
+const speedInput = document.getElementById('speed');
+
+const upBtn = document.getElementById('upBtn');
+const downBtn = document.getElementById('downBtn');
+const leftBtn = document.getElementById('leftBtn');
+const rightBtn = document.getElementById('rightBtn');
+
+let DPR = Math.max(1, window.devicePixelRatio || 1);
+
+// Game settings (cells count depends on canvas size)
+let CELL = 18; // default cell px (will be adjusted)
+let COLS = 0, ROWS = 0;
+
+let snake = [];
+let dir = {x:1, y:0};
+let pending = null;
+let food = null;
+let score = 0;
+let high = parseInt(localStorage.getItem('snake_high') || '0', 10) || 0;
+let running = false;
+let paused = false;
+let ticker = null;
+let lastTick = 0;
+let tickInterval = 100; // ms per tick (calculated from speed)
+
+highEl.textContent = high;
+scoreEl.textContent = score;
+
+function resizeCanvas(){
+  // Make canvas square and responsive by width of its container
+  const rect = canvas.parentElement.getBoundingClientRect();
+  // we want some padding; use 92% of parent width
+  const size = Math.min(rect.width * 0.98, window.innerHeight * 0.6);
+  // ensure min size
+  const finalSize = Math.max(260, Math.round(size));
+  canvas.style.width = finalSize + 'px';
+  canvas.style.height = finalSize + 'px';
+  // high-DPI scaling
+  DPR = Math.max(1, window.devicePixelRatio || 1);
+  canvas.width = Math.round(finalSize * DPR);
+  canvas.height = Math.round(finalSize * DPR);
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  // recompute cols/rows based on chosen CELL
+  // choose CELL so that integer number of cells fit nicely: try target of ~28 cells per side
+  const approxCells = 28;
+  CELL = Math.max(12, Math.round(finalSize / approxCells));
+  COLS = Math.floor(finalSize / CELL);
+  ROWS = COLS; // square grid
+  // adjust tick drawing
+  draw();
+}
+
+window.addEventListener('resize', () => {
+  resizeCanvas();
+});
+
+function resetState(){
+  snake = [];
+  const midX = Math.floor(COLS/2);
+  const midY = Math.floor(ROWS/2);
+  snake.push({x:midX, y:midY});
+  snake.push({x:midX-1, y:midY});
+  snake.push({x:midX-2, y:midY});
+  dir = {x:1, y:0};
+  pending = null;
+  score = 0;
+  scoreEl.textContent = score;
+  spawnFood();
+  paused = false;
+  running = true;
+  startTicker();
+  updatePauseBtn();
+}
+
+function spawnFood(){
+  const occ = new Set(snake.map(s => `${s.x},${s.y}`));
+  let tries = 0;
+  while(true){
+    const fx = Math.floor(Math.random()*COLS);
+    const fy = Math.floor(Math.random()*ROWS);
+    if(!occ.has(`${fx},${fy}`)){ food = {x:fx,y:fy}; break; }
+    if(++tries > 1000){ food = null; break; }
+  }
+}
+
+function step(){
+  if(!running || paused) return;
+  // apply pending if not reverse
+  if(pending){
+    if(!(pending.x === -dir.x && pending.y === -dir.y)) dir = pending;
+    pending = null;
+  }
+  const head = {x: snake[0].x + dir.x, y: snake[0].y + dir.y};
+  // wall collision
+  if(head.x < 0 || head.x >= COLS || head.y < 0 || head.y >= ROWS){
+    return gameOver();
+  }
+  // self collision
+  for(const s of snake){
+    if(s.x===head.x && s.y===head.y) return gameOver();
+  }
+  snake.unshift(head);
+  if(food && head.x===food.x && head.y===food.y){
+    score += 1; scoreEl.textContent = score;
+    spawnFood();
+    // tiny feedback vibration if available
+    if(navigator.vibrate) navigator.vibrate(30);
+  } else {
+    snake.pop();
+  }
+  draw();
+}
+
+function gameOver(){
+  running = false;
+  clearInterval(ticker);
+  ticker = null;
+  if(score > high){
+    high = score;
+    localStorage.setItem('snake_high', high);
+    highEl.textContent = high;
+    setTimeout(()=> alert('Oʻyin tugadi — yangi rekord: ' + high), 80);
+  } else {
+    setTimeout(()=> alert('Oʻyin tugadi — ball: ' + score), 80);
+  }
+}
+
+function draw(){
+  // clear (using CSS pixels)
+  const w = canvas.clientWidth;
+  const h = canvas.clientHeight;
+  ctx.clearRect(0,0,w,h);
+  // background
+  ctx.fillStyle = '#071124';
+  ctx.fillRect(0,0,w,h);
+
+  // grid optional faint
+  const showGrid = false;
+  if(showGrid){
+    ctx.strokeStyle = 'rgba(255,255,255,0.03)';
+    ctx.lineWidth = 1;
+    for(let x=0;x<=COLS;x++){
+      ctx.beginPath(); ctx.moveTo(x*CELL,0); ctx.lineTo(x*CELL,h); ctx.stroke();
+    }
+    for(let y=0;y<=ROWS;y++){
+      ctx.beginPath(); ctx.moveTo(0,y*CELL); ctx.lineTo(w,y*CELL); ctx.stroke();
+    }
+  }
+
+  // draw food
+  if(food){
+    const fx = food.x * CELL + CELL*0.12;
+    const fy = food.y * CELL + CELL*0.12;
+    const size = CELL * 0.76;
+    ctx.fillStyle = '#ef4444';
+    roundRect(ctx, fx, fy, size, size, 6, true);
+  }
+
+  // draw snake
+  for(let i=0;i<snake.length;i++){
+    const s = snake[i];
+    const x = s.x * CELL + 1;
+    const y = s.y * CELL + 1;
+    if(i===0){
+      ctx.fillStyle = '#06b6d4';
+      roundRect(ctx, x, y, CELL-2, CELL-2, 6, true);
+    } else {
+      const t = i / Math.max(1, snake.length-1);
+      const r = Math.floor(20 + 120 * (1 - t));
+      const g = Math.floor(80 + 80 * (1 - t));
+      const b = Math.floor(100 + 60 * (1 - t));
+      ctx.fillStyle = `rgb(${r},${g},${b})`;
+      roundRect(ctx, x+1, y+1, CELL-4, CELL-4, 4, true);
+    }
+  }
+}
+
+// rounded rect helper
+function roundRect(ctx,x,y,w,h,r,fill){
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+  if(fill) ctx.fill();
+}
+
+// TICKER: we use setInterval for simplicity but ensure restart on speed change
+function startTicker(){
+  if(ticker) clearInterval(ticker);
+  const s = Number(speedInput.value) || 10;
+  tickInterval = Math.round(1000 / s);
+  ticker = setInterval(step, tickInterval);
+}
+function stopTicker(){
+  if(ticker) { clearInterval(ticker); ticker = null; }
+}
+
+function updatePauseBtn(){ pauseBtn.textContent = paused ? 'Davom etish' : 'Pauza'; }
+
+// Controls: keyboard
+window.addEventListener('keydown', (e)=>{
+  if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space','KeyW','KeyA','KeyS','KeyD'].includes(e.code)){
+    e.preventDefault();
+  }
+  if(e.code === 'Space'){ if(running) { paused = !paused; updatePauseBtn(); } return; }
+  switch(e.code){
+    case 'ArrowUp': case 'KeyW': pending = {x:0,y:-1}; break;
+    case 'ArrowDown': case 'KeyS': pending = {x:0,y:1}; break;
+    case 'ArrowLeft': case 'KeyA': pending = {x:-1,y:0}; break;
+    case 'ArrowRight': case 'KeyD': pending = {x:1,y:0}; break;
+  }
+});
+
+// D-pad buttons
+upBtn?.addEventListener('touchstart', (e)=>{ e.preventDefault(); pending={x:0,y:-1}; });
+downBtn?.addEventListener('touchstart', (e)=>{ e.preventDefault(); pending={x:0,y:1}; });
+leftBtn?.addEventListener('touchstart', (e)=>{ e.preventDefault(); pending={x:-1,y:0}; });
+rightBtn?.addEventListener('touchstart', (e)=>{ e.preventDefault(); pending={x:1,y:0}; });
+
+// click fallback for desktop
+upBtn?.addEventListener('click', ()=> pending={x:0,y:-1});
+downBtn?.addEventListener('click', ()=> pending={x:0,y:1});
+leftBtn?.addEventListener('click', ()=> pending={x:-1,y:0});
+rightBtn?.addEventListener('click', ()=> pending={x:1,y:0});
+
+// Touch drag control on canvas
+let touchStart = null;
+let touchActive = false;
+canvas.addEventListener('touchstart', (e)=>{
+  if(e.touches.length === 1){
+    touchStart = {x: e.touches[0].clientX, y: e.touches[0].clientY};
+    touchActive = true;
+  }
+}, {passive:false});
+canvas.addEventListener('touchmove', (e)=>{
+  if(!touchActive || !touchStart) return;
+  const t = e.touches[0];
+  const dx = t.clientX - touchStart.x;
+  const dy = t.clientY - touchStart.y;
+  const adx = Math.abs(dx), ady = Math.abs(dy);
+  const thresh = Math.max(8, Math.min(window.innerWidth, window.innerHeight) * 0.03); // dynamic threshold
+  if(adx > thresh || ady > thresh){
+    if(adx > ady){
+      pending = dx > 0 ? {x:1,y:0} : {x:-1,y:0};
+    } else {
+      pending = dy > 0 ? {x:0,y:1} : {x:0,y:-1};
+    }
+    touchStart = {x: t.clientX, y: t.clientY}; // reset so multiple moves allowed
+  }
+}, {passive:false});
+canvas.addEventListener('touchend', ()=>{ touchStart = null; touchActive = false; });
+
+// UI buttons
+startBtn.addEventListener('click', ()=>{
+  if(!running){ resizeCanvas(); resetState(); }
+});
+pauseBtn.addEventListener('click', ()=>{
+  if(!running) return;
+  paused = !paused; updatePauseBtn();
+});
+resetBtn.addEventListener('click', ()=>{
+  running = false; paused = false; stopTicker(); resizeCanvas(); resetState();
+});
+
+// speed changes
+speedInput.addEventListener('input', ()=>{
+  if(running && !paused) startTicker();
+});
+
+// pause on hide (avoid running in background)
+document.addEventListener('visibilitychange', ()=>{
+  if(document.hidden && running && !paused){
+    paused = true; updatePauseBtn();
+  }
+});
+
+// ensure canvas sized at load
+resizeCanvas();
+resetState();
+
+// try to avoid scrolling when interacting with game on mobile
+document.body.addEventListener('touchmove', function(e){ if(e.target === canvas || e.target.closest('.dpad')) e.preventDefault(); }, {passive:false});
+
+// friendly: restart on orientation change (to preserve layout)
+window.addEventListener('orientationchange', ()=>{
+  setTimeout(()=>{ resizeCanvas(); draw(); }, 250);
+});
+</script>
+</body>
+</html>
